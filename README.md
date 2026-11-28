@@ -33,7 +33,7 @@ This project follows Clean Architecture principles with a clear separation of co
   ```bash
   dotnet tool install -g Amazon.Lambda.Tools
   ```
-- [Docker](https://www.docker.com/products/docker-desktop) (optional, for containerized development)
+- A MySQL database and the deployed User API Lambda (the Operation API calls it to read the profile and debit the balance)
 
 ## Getting Started
 
@@ -51,46 +51,25 @@ This project follows Clean Architecture principles with a clear separation of co
    $env:MYSQL_CONNECTION_STRING="Server=localhost;Database=calculator;User=root;Password=password;"
    $env:JWT_SECRET_KEY="your-jwt-secret-key"
    $env:USER_LAMBDA_BASE_ARN="arn:aws:lambda:us-east-1:123456789012:function:UserAPI"
-   $env:USER_DEBIT_ENDPOINT="/v1/user/account/balance"
-   $env:USER_PROFILE_ENDPOINT="/v1/user/profile"
+   $env:USER_DEBIT_ENDPOINT="/user/account/balance"
+   $env:USER_PROFILE_ENDPOINT="/user/profile"
 
    # Linux/macOS
    export MYSQL_CONNECTION_STRING="Server=localhost;Database=calculator;User=root;Password=password;"
    export JWT_SECRET_KEY="your-jwt-secret-key"
    export USER_LAMBDA_BASE_ARN="arn:aws:lambda:us-east-1:123456789012:function:UserAPI"
-   export USER_DEBIT_ENDPOINT="/v1/user/account/balance"
-   export USER_PROFILE_ENDPOINT="/v1/user/profile"
+   export USER_DEBIT_ENDPOINT="/user/account/balance"
+   export USER_PROFILE_ENDPOINT="/user/profile"
    ```
 
-3. **Restore dependencies**
+3. **Restore, build and test**
    ```bash
    dotnet restore
+   dotnet build
+   dotnet test
    ```
 
-4. **Run locally using Lambda Test Tool**
-   ```bash
-   dotnet lambda run-server
-   ```
-
-The API will be accessible at `http://localhost:5000`.
-
-### Docker Development
-
-1. **Build the Docker image**
-   ```bash
-   docker build -t arithmetic-calculator-operation-api .
-   ```
-
-2. **Run the container**
-   ```bash
-   docker run -p 5000:5000 \
-     -e MYSQL_CONNECTION_STRING="Server=host.docker.internal;Database=calculator;User=root;Password=password;" \
-     -e JWT_SECRET_KEY="your-jwt-secret-key" \
-     -e USER_LAMBDA_BASE_ARN="arn:aws:lambda:us-east-1:123456789012:function:UserAPI" \
-     -e USER_DEBIT_ENDPOINT="/v1/user/account/balance" \
-     -e USER_PROFILE_ENDPOINT="/v1/user/profile" \
-     arithmetic-calculator-operation-api
-   ```
+The API is an AWS Lambda behind API Gateway (`Function.FunctionHandler` receives an `APIGatewayProxyRequest`). The repository does not include a local HTTP host, so there is no local server to start. The environment variables above are read at runtime by the deployed function (`USER_LAMBDA_BASE_ARN` points to the User API Lambda that is invoked for profile and balance operations).
 
 ## Deployment to AWS Lambda
 
@@ -113,11 +92,20 @@ This project includes a CI/CD pipeline using GitHub Actions. To set up:
 1. Add the following secrets to your GitHub repository:
    - `AWS_ACCESS_KEY_ID`
    - `AWS_SECRET_ACCESS_KEY`
-   - `LAMBDA_EXECUTION_ROLE_ARN`
+   - `LAMBDA_EXECUTION_ROLE_ARN` (only used when the function is created)
+   - `LAMBDA_SUBNET_IDS`
+   - `LAMBDA_SECURITY_GROUP_ID`
+   - `MYSQL_CONNECTION_STRING`
+   - `JWT_SECRET_KEY`
+   - `USER_LAMBDA_BASE_ARN`
+   - `USER_DEBIT_ENDPOINT`
+   - `USER_PROFILE_ENDPOINT`
 
-2. See [GitHub Actions Setup](docs/github-actions-setup.md) for detailed configuration.
+2. The workflow (`.github/workflows/ci-cd.yml`) builds and tests on every push and pull request to `main`. The deploy and release job runs **only** through manual `workflow_dispatch`. It creates or updates the function with `--timeout 30 --memory-size 256`, the VPC configuration from the two `LAMBDA_*` secrets and the application secrets above as environment variables.
 
 ## API Endpoints
+
+Routes are matched after normalization: an optional `/api` or `/{stage}/api` prefix is stripped (for example `/dev/api/operation/types` and `/operation/types` are equivalent). See `Presentation/Handlers/OperationHandler.cs`.
 
 ### Health Check
 
@@ -125,27 +113,19 @@ This project includes a CI/CD pipeline using GitHub Actions. To set up:
 
 ### Operations
 
-- **GET /v1/operations/types** - List all operation types
-- **GET /v1/operations/records** - List paged operation records  
-- **GET /v1/operations/dashboard** - Get dashboard data for the user
-- **POST /v1/operations/records** - Create a new operation record (arithmetic or random string)
-- **DELETE /v1/operations/records** - Soft delete operation records
+- **GET /operation/types** - List all operation types
+- **GET /operation/records** - List paged operation records
+- **GET /operation/dashboard** - Get dashboard data for the user
+- **POST /operation/records** - Create a new operation record (arithmetic or random string)
+- **DELETE /operation/records** - Soft delete operation records
 
 ## Testing
 
-Run the test suite with:
-```bash
-cd tests
-```
-```bash
-dotnet test
-```
-
-The project includes unit tests for domain, application, and infrastructure layers.
+There are no automated tests yet. The solution contains two test projects, `tests/ArithmeticCalculatorOperationApi.Domain.Tests` and `tests/ArithmeticCalculatorOperationApi.Application.Tests`, but they only hold a `.csproj` and no test classes. `dotnet test` from the repository root builds them and runs zero tests; the CI workflow runs the same command.
 
 ## Configuration
 
-The AWS Lambda configuration is in `aws-lambda-tools-defaults.json`:
+The defaults used by `dotnet lambda` (manual deployment) are in `src/ArithmeticCalculatorOperationApi.Presentation/aws-lambda-tools-defaults.json`. The automated deploy workflow applies its own settings instead (timeout 30, memory 256), which is why the values below differ from the 256 MB / 30 s the deployed function runs with:
 ```json
 {
   "profile": "default",
@@ -153,8 +133,8 @@ The AWS Lambda configuration is in `aws-lambda-tools-defaults.json`:
   "configuration": "Release",
   "framework": "net8.0",
   "function-runtime": "dotnet8",
-  "function-memory-size": 256,
-  "function-timeout": 30,
+  "function-memory-size": 1024,
+  "function-timeout": 60,
   "function-handler": "ArithmeticCalculatorOperationApi.Presentation::ArithmeticCalculatorOperationApi.Presentation.Function::FunctionHandler",
   "function-name": "ArithmeticCalculatorOperationApi",
   "function-description": "Lambda function for Arithmetic Calculator Operation API",
