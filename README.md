@@ -8,6 +8,8 @@
 
 A microservice responsible for arithmetic operations within the Arithmetic Calculator ecosystem. Built on AWS Lambda with .NET 8.
 
+Part of the Arithmetic Calculator system: [UI](https://github.com/luangrezende/arithmetic-calculator-ui) (React) · [User API](https://github.com/luangrezende/arithmetic-calculator-user-api) (sign-up, JWT login, accounts) · **Operation API** (the calculations, this repo).
+
 ## Features
 
 - **Arithmetic Operations**: Perform addition, subtraction, multiplication, division, and square root
